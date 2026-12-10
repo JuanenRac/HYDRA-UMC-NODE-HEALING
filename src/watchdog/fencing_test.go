@@ -224,9 +224,54 @@ func TestFencing_StatusOnlyModeNeedsNoHold(t *testing.T) {
 	}
 }
 
-func TestFencing_LeaseModeWaitsForTheLeaseToExpire(t *testing.T) {
+func TestFencing_LeaseModeDoesNotTrustTheClockAlone(t *testing.T) {
 	margin := 2
 	f := newFencer(t, FencingConfig{Enabled: true, Mode: "lease", LeaseTtlSeconds: 10, MarginSeconds: &margin})
+	// the node has been failing for an hour, but nothing shows that the robot stopped renewing its lease
+	if v := f.Fence(context.Background(), Node{Name: "a"}, "cell-a", time.Hour); v.Safe || !strings.Contains(v.Reason, "leaseStatusUrl") {
+		t.Errorf("the missions must stay: %+v", v)
+	}
+}
+
+func TestFencing_LeaseModeReadsWhenTheLeaseWasLastRenewed(t *testing.T) {
+	margin := 2
+	answer := `{"secondsSinceRenewal": 1}`
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/lease/cell-a" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer server.Close()
+	f := newFencer(t, FencingConfig{Enabled: true, Mode: "lease", LeaseTtlSeconds: 10, MarginSeconds: &margin, LeaseStatusURL: server.URL + "/lease/{node}", LeaseRenewalFollowsNode: true})
+	fence := func() FenceResult {
+		return f.Fence(context.Background(), Node{Name: "a"}, "cell-a", time.Hour)
+	}
+	// a partition between the watchdog and a healthy node: the robot renewed a second ago
+	if v := fence(); v.Safe || !strings.Contains(v.Reason, "alive") {
+		t.Errorf("a lease renewed 1 s ago is alive: %+v", v)
+	}
+	answer = `{"secondsSinceRenewal": 12}`
+	if v := fence(); !v.Safe {
+		t.Errorf("12 s is past the lease plus its margin: %s", v.Reason)
+	}
+	for _, bad := range []string{`{}`, `{"secondsSinceRenewal": -1}`, `{"secondsSinceRenewal": "12"}`, `no`} {
+		answer = bad
+		if v := fence(); v.Safe {
+			t.Errorf("%q must not confirm anything", bad)
+		}
+	}
+	answer, status = `{"secondsSinceRenewal": 12}`, http.StatusServiceUnavailable
+	if v := fence(); v.Safe {
+		t.Error("an error status must not confirm anything")
+	}
+}
+
+func TestFencing_LeaseModeWaitsForTheLeaseToExpire(t *testing.T) {
+	margin := 2
+	f := newFencer(t, FencingConfig{Enabled: true, Mode: "lease", LeaseTtlSeconds: 10, MarginSeconds: &margin, LeaseRenewalFollowsNode: true})
 	if v := f.Fence(context.Background(), Node{Name: "n"}, "c", 11*time.Second); v.Safe {
 		t.Error("11 s of failure is not more than the lease of 10 s plus 2 s of margin")
 	}

@@ -16,7 +16,11 @@
 //	           of safeStates, or confirmTimeoutSeconds pass. This needs the cell (HYDRA-UMC-SERVER / the firmware through the
 //	           safety zones) to offer those two routes; they are named in the file, not guessed here.
 //	"lease"    the robot stops by itself when the heartbeat of its lease is not renewed for leaseTtlSeconds. The node must have been
-//	           failing for longer than that, plus marginSeconds, before the missions are given away.
+//	           failing for longer than that, plus marginSeconds, before the missions are given away. Time alone proves nothing when
+//	           the lease is renewed along another path than the one the watchdog sees fail (a broken link between the watchdog and
+//	           a healthy node), so one more thing is needed: "leaseStatusUrl", read to learn how long ago the robot's lease was
+//	           really renewed ({"secondsSinceRenewal": N}), or, on purpose, "leaseRenewalFollowsNode": true, the operator's word
+//	           that the lease cannot be renewed while the watchdog sees the node failing. With neither, nothing is requeued.
 //
 // Fencing is mandatory. Without a fencing file, or with a file that does not turn it off, a recovery is requested only after the
 // cell confirms the robots are safe; with no file at all nothing is requeued (the refusal is logged and counted). The one way out
@@ -71,6 +75,11 @@ type FencingConfig struct {
 	PollMillis int `json:"pollMillis"`
 	// LeaseTtlSeconds, in "lease" mode, is the time after which the robot stops by itself.
 	LeaseTtlSeconds int `json:"leaseTtlSeconds"`
+	// LeaseStatusURL, in "lease" mode, is read to know when the lease of the robot was last renewed; {node} is replaced as above.
+	LeaseStatusURL string `json:"leaseStatusUrl"`
+	// LeaseRenewalFollowsNode declares that the lease cannot be renewed while the watchdog sees the node failing, so the time it
+	// has been failing is enough. Only used without LeaseStatusURL.
+	LeaseRenewalFollowsNode bool `json:"leaseRenewalFollowsNode"`
 	// MarginSeconds is added to the lease time (0 to 600, 5 by default when the file does not say).
 	MarginSeconds *int `json:"marginSeconds"`
 	// AllowPlaintext lets a cell that is not on this machine be reached over http.
@@ -140,6 +149,9 @@ func (c FencingConfig) Validate() error {
 		return err
 	}
 	if err := checkTemplate("statusUrl", c.StatusURL, c.AllowPlaintext); err != nil {
+		return err
+	}
+	if err := checkTemplate("leaseStatusUrl", c.LeaseStatusURL, c.AllowPlaintext); err != nil {
 		return err
 	}
 	if c.ConfirmTimeoutSeconds < 0 || c.ConfirmTimeoutSeconds > 300 {
@@ -269,6 +281,19 @@ func (f *HTTPFencer) Fence(ctx context.Context, node Node, target string, failin
 		if failingFor < need {
 			return FenceResult{false, fmt.Sprintf("the lease of the robot may still be alive: the node has been failing for %s and %s are needed", failingFor.Round(time.Second), need)}
 		}
+		if f.Config.LeaseStatusURL != "" {
+			age, err := f.readLeaseAge(ctx, expand(f.Config.LeaseStatusURL, target))
+			if err != nil {
+				return FenceResult{false, err.Error()}
+			}
+			if age < need.Seconds() {
+				return FenceResult{false, fmt.Sprintf("the lease of the robot is alive: it was renewed %.0f s ago and %s are needed", age, need)}
+			}
+			return FenceResult{true, fmt.Sprintf("the lease of the robot has expired (last renewed %.0f s ago, needed %s)", age, need)}
+		}
+		if !f.Config.LeaseRenewalFollowsNode {
+			return FenceResult{false, "the time of the failure alone does not show that the lease stopped being renewed: give \"leaseStatusUrl\" (or declare \"leaseRenewalFollowsNode\": true) in the fencing file"}
+		}
 		return FenceResult{true, fmt.Sprintf("the lease of the robot has expired (failing for %s, needed %s)", failingFor.Round(time.Second), need)}
 	}
 
@@ -345,6 +370,26 @@ func (f *HTTPFencer) readState(ctx context.Context, target string) (string, erro
 		return "", fmt.Errorf("the state of the robot is not understood")
 	}
 	return strings.ToLower(body.State), nil
+}
+
+// readLeaseAge asks how many seconds ago the lease of the robot was last renewed.
+func (f *HTTPFencer) readLeaseAge(ctx context.Context, target string) (float64, error) {
+	resp, err := f.request(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return 0, fmt.Errorf("the lease of the robot could not be read: %s", redactError(err))
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("the lease of the robot could not be read: the answer was %s", resp.Status)
+	}
+	var body struct {
+		SecondsSinceRenewal *float64 `json:"secondsSinceRenewal"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.SecondsSinceRenewal == nil || *body.SecondsSinceRenewal < 0 {
+		return 0, fmt.Errorf("the age of the lease of the robot is not understood")
+	}
+	return *body.SecondsSinceRenewal, nil
 }
 
 // MissingFencer stands in for the Fencer when no fencing file was given: fencing is mandatory, so nothing can be confirmed and no

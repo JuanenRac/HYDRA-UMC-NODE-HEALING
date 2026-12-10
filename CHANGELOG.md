@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+- **Fencing by lease no longer gives work away on the clock alone:** a node the watchdog cannot reach may be healthy and its robot still renewing the lease, so the same mission would run in two cells. In `lease` mode the watchdog now needs `leaseStatusUrl` (`{"secondsSinceRenewal": N}`, new) or the explicit declaration `"leaseRenewalFollowsNode": true`; a fencing file with neither refuses every recovery until one of them is added. Tests added.
+
 ## [0.2.7] - The recovery cooldown and budget can survive a restart
 
 - **The recovery cooldown and budget can survive a restart:** with `-journal`, every allowed recovery request is written as a `recovery` line, and `-journal-restore-budget` (off by default) reads the recent ones back at start, so a watchdog restarted in a loop does not start each time with a full budget. Tests added.
