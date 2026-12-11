@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **A web page can no longer use this service through the browser of its own machine:** with no token configured, a page opened on the same computer could point its domain at 127.0.0.1 (DNS rebinding) and reach the HTTP API. While the service listens on loopback with no token, a request whose `Host` or `Origin` header does not name this machine now gets `421`; `HYDRA_UMC_NODE_HEALING_ALLOWED_HOSTS` lists other names to accept (comma separated). A service with a token is not affected.
+
 - **Fencing by lease no longer gives work away on the clock alone:** a node the watchdog cannot reach may be healthy and its robot still renewing the lease, so the same mission would run in two cells. In `lease` mode the watchdog now needs `leaseStatusUrl` (`{"secondsSinceRenewal": N}`, new) or the explicit declaration `"leaseRenewalFollowsNode": true`; a fencing file with neither refuses every recovery until one of them is added. Tests added.
 
 ## [0.2.7] - The recovery cooldown and budget can survive a restart
