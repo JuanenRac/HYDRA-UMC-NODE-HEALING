@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/JuanenRac/HYDRA-UMC-NODE-HEALING/src/watchdog"
 )
 
 func buildBinary(t *testing.T) string {
@@ -79,5 +81,23 @@ func TestAnOpenStatusEndpointIsRefusedWithoutAToken(t *testing.T) {
 	output, code := run(t, binary, "-nodes", registry, "-listen", "0.0.0.0:9190")
 	if code == 0 || !strings.Contains(output, "not loopback") {
 		t.Fatalf("exit %d\n%s", code, output)
+	}
+}
+
+func TestMissionTopicFallsBackToTheStateTopic(t *testing.T) {
+	if got := missionTopic(""); got != watchdog.MissionStateTopic {
+		t.Fatalf("an empty topic must use %q, got %q", watchdog.MissionStateTopic, got)
+	}
+	if got := missionTopic("plant/jobs/state"); got != "plant/jobs/state" {
+		t.Fatalf("a configured topic must be kept, got %q", got)
+	}
+	if got := missionTopic(" "); got != " " {
+		t.Fatalf("only the empty string selects the default, got %q", got)
+	}
+}
+
+func TestOnOffSpellsTheSwitch(t *testing.T) {
+	if onOff(true) != "on" || onOff(false) != "off" {
+		t.Fatalf("onOff = %q / %q", onOff(true), onOff(false))
 	}
 }

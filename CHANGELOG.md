@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **More tests of the edges and the failures:** the journal (line endings, no backups, a damaged line, a path that is a directory, a chain that continues from a backup), the lease client (defaults, answers that are not a grant, a lost connection, the proof on a request, the renewal interval floor), the recovery window, the file hash, the clipping of a text on characters, the swarm registry defaults and the helpers of the command line. All are deterministic and run offline.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers.
