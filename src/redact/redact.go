@@ -28,26 +28,39 @@ var secretKeyNames = []string{
 	"private_key", "privatekey", "private-key",
 	"credential", "credentials",
 	"ssh_key", "sshkey",
+	"auth_key", "auth-key", "authkey", "access_key", "access-key", "accesskey",
+	// the same words in the languages of the ecosystem
+	"contraseña", "contrasena", "passwort", "kennwort", "senha", "palavra-passe", "palavra_passe",
+	"mot de passe", "mot_de_passe", "motdepasse", "パスワード", "密码", "密碼",
 }
 
 var keys = strings.Join(secretKeyNames, "|")
 
 const identRun = `[A-Za-z0-9_-]`
 
+// A secret-named key: one of the words anywhere in the name, or a short word that only counts as a whole part of
+// the name ("clave", "psk", and "pass" after a prefix: "wifi_pass", never "PASS: test" or "enclave").
+var keyName = `(?:` + identRun + `*(?:` + keys + `)` + identRun + `*` +
+	`|(?:` + identRun + `*[_-])?(?:clave|psk)(?:[_-]` + identRun + `*)?` +
+	`|` + identRun + `*[_-]pass(?:[_-]` + identRun + `*)?)`
+
+// What a command takes as the secret argument of a short flag; a $VARIABLE or a placeholder is not a secret.
+const argument = `(?:"(?:[^$<{"\r\n][^"\r\n]*)?"|'(?:[^$<{'\r\n][^'\r\n]*)?'|[^$<{\s"'][^\s"']*)`
+
 var (
-	keyValueRe     = regexp.MustCompile(`(?i)(` + identRun + `*(?:` + keys + `)` + identRun + `*\s*[:=]\s*)(?:"[^\r\n]*?"|'[^\r\n]*?'|\S+)`)
-	jsonKeyValueRe = regexp.MustCompile(`(?i)("` + identRun + `*(?:` + keys + `)` + identRun + `*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null)`)
-	bearerRe       = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
+	keyValueRe     = regexp.MustCompile(`(?i)((` + keyName + `)(\s*(?::=|[:=])\s*))(?:("[^\r\n]*?"|'[^\r\n]*?')|(\S+))`)
+	jsonKeyValueRe = regexp.MustCompile(`(?i)("` + keyName + `"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null)`)
+	bearerRe       = regexp.MustCompile(`(?i)\bBearer\s+(\S+)`)
 	urlCredsRe     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]{0,39}://)([^\s:/@]{1,256}):([^\s@]{1,1000})@`)
 	pemBlockRe     = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	pemBeginRe     = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
 	basicAuthRe    = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization\s*[:=]\s*)basic\s+[A-Za-z0-9+/=]{6,}`)
-	flagValueRe    = regexp.MustCompile(`(?i)(--?` + identRun + `*(?:` + keys + `)s?` + identRun + `*)([ \t]+)([^\s-]\S*)`)
+	flagValueRe    = regexp.MustCompile(`(?i)(--?` + keyName + `)([ \t]+)([^\s-]\S*)`)
 	basicBareRe    = regexp.MustCompile(`\bBasic\s+([A-Za-z0-9+/=_-]{8,})`)
 	cookieRe       = regexp.MustCompile(`(?i)(\b(?:Set-)?Cookie\s*:\s*)[^\r\n]+`)
 	urlTokenRe     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]{0,39}://)([^\s:/@]{16,1000})@`)
-	secretKeyRe    = regexp.MustCompile(`(?i)"?` + identRun + `*(?:` + keys + `)` + identRun + `*"?\s*[:=]\s*`)
-	secretKeyFull  = regexp.MustCompile(`(?i)^"?` + identRun + `*(?:` + keys + `)` + identRun + `*"?\s*[:=]\s*$`)
+	secretKeyRe    = regexp.MustCompile(`(?i)"?` + keyName + `"?\s*[:=]\s*`)
+	secretKeyFull  = regexp.MustCompile(`(?i)^"?` + keyName + `"?\s*[:=]\s*$`)
 	skShapeRe      = regexp.MustCompile(`\bsk-(?:ant-|proj-)?([A-Za-z0-9_-]{20,})`)
 	tokenShapes    = []*regexp.Regexp{
 		regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}\b`),
@@ -55,7 +68,28 @@ var (
 		regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
 		regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+		regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{30,}`),                   // Google API key
+		regexp.MustCompile(`\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`), // Stripe
+		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),                 // GitLab
+		regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}`),                      // HuggingFace
+		regexp.MustCompile(`[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}`),           // Telegram bot token
 	}
+	// commands whose secret is the argument of a short flag, only next to the name of the command
+	commandSecretRes = []*regexp.Regexp{
+		regexp.MustCompile(`(\bsshpass[ \t]+-p[ \t]*)` + argument),
+		regexp.MustCompile(`(\bmosquitto_(?:pub|sub|rr)\b[^\r\n]{0,512}?[ \t]-P[ \t]+)` + argument),
+		regexp.MustCompile(`(\bcurl\b[^\r\n]{0,512}?[ \t](?:-u|--user)[ \t]+["']?[^\s:"']{1,256}:)[^$<{\s"'][^\s"']*`),
+	}
+	querySecretRe = regexp.MustCompile(`(?i)([?&](?:key|apikey|api_key|sig|auth|pass|pwd)=)[^&\s"'#{}$<>\[]{6,}`)
+	proseSecretRe = regexp.MustCompile(`(?i)(\b(?:password|passphrase|token|secret|api key|contraseña|clave|passwort|senha|mot de passe)` +
+		`[ \t]+(?:is|es|ist|est|é|è)[ \t]+)([^\s,;]{6,})`)
+
+	// source code is not a secret: what an unquoted value after a secret-named key has to look like to be left alone
+	callRe        = regexp.MustCompile(`^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(\((?:\)|["'A-Za-z_]|$)|\[["'A-Za-z_])`)
+	typeNameRe    = regexp.MustCompile(`^(?:str|bytes|int|bool|float|string|String|Optional\[\w+\])[,)\]:]*$`)
+	referenceRe   = regexp.MustCompile(`^([A-Za-z_]+(?:\.[A-Za-z_]+)*)[,);:]*$`)
+	nameLiteralRe = regexp.MustCompile(`^(?:[A-Z][A-Z0-9_]*|[a-z_-]+|[\w./~-]*\.[a-z]{1,5}|[rwab+]{0,3}|utf-?8|)$`)
+	literalRe     = regexp.MustCompile(`"([^"\r\n]*)"|'([^'\r\n]*)'`)
 )
 
 func isIdent(b byte) bool {
@@ -176,6 +210,64 @@ func redactNested(s string) string {
 	return pieces.String()
 }
 
+const maxExpression = 200
+
+// isSourceCode says that the unquoted value of name<sep>value is an expression of a program and not the secret.
+func isSourceCode(name, sep, value, rest string) bool {
+	switch strings.TrimRight(value, ",);:") {
+	case "None", "True", "False", "null", "nil", "undefined":
+		return true
+	}
+	if strings.HasPrefix(value, "=") {
+		return true // a comparison
+	}
+	if strings.TrimSpace(sep) == ":" && typeNameRe.MatchString(value) {
+		return true // an annotation
+	}
+	spaced := sep != "" && strings.TrimLeft(sep, " \t\r\n") != sep
+	if m := referenceRe.FindStringSubmatch(value); m != nil {
+		ref := m[1]
+		if ref == name[strings.LastIndex(name, ".")+1:] {
+			return true
+		}
+		if spaced && strings.ContainsAny(ref, "_.") {
+			for _, word := range secretKeyNames {
+				if strings.Contains(strings.ToLower(ref), word) {
+					return true
+				}
+			}
+		}
+	}
+	call := callRe.FindStringSubmatch(value)
+	if call == nil || !(spaced || strings.Contains(call[1], ".") || call[2] == "()") {
+		return false
+	}
+	closing := "]"
+	if strings.HasPrefix(call[2], "(") {
+		closing = ")"
+	}
+	if !(strings.HasSuffix(value, "(") && rest == value) && !strings.Contains(rest, closing) {
+		return false // an unclosed bracket on the line is a password with a bracket, not a call
+	}
+	for _, literal := range literalRe.FindAllStringSubmatch(rest, -1) {
+		if !nameLiteralRe.MatchString(literal[1] + literal[2]) {
+			return false
+		}
+	}
+	return true
+}
+
+// codeAfterBearer says that what follows "Bearer " is source code or a placeholder, not a token.
+func codeAfterBearer(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	if strings.ContainsRune("{$<+%", rune(rest[0])) {
+		return true
+	}
+	return (rest[0] == '"' || rest[0] == '\'') && (len(rest) == 1 || strings.ContainsRune(" \t\r\n\f\v+,)]};.%", rune(rest[1])))
+}
+
 // Secrets returns text with every recognised secret shape replaced by Marker.
 func Secrets(text string) string {
 	if text == "" {
@@ -190,7 +282,13 @@ func Secrets(text string) string {
 		}
 	}
 	result = pemBlockRe.ReplaceAllString(result, Marker)
-	result = bearerRe.ReplaceAllString(result, "Bearer "+Marker)
+	bearer := result
+	result = replaceAllWithoutLookbehind(bearerRe, bearer, func(m []int) string {
+		if codeAfterBearer(bearer[m[2]:]) {
+			return bearer[m[0]:m[1]]
+		}
+		return "Bearer " + Marker
+	})
 	result = basicAuthRe.ReplaceAllString(result, "${1}Basic "+Marker)
 	result = replaceAllWithoutLookbehind(basicBareRe, result, func(m []int) string {
 		if hasAny(group(result, m, 1), "0123456789+/=") {
@@ -209,6 +307,21 @@ func Secrets(text string) string {
 	for _, shape := range tokenShapes {
 		result = shape.ReplaceAllString(result, Marker)
 	}
+	for _, command := range commandSecretRes {
+		result = command.ReplaceAllString(result, "${1}"+Marker)
+	}
+	result = querySecretRe.ReplaceAllString(result, "${1}"+Marker)
+	prose := result
+	result = replaceAllWithoutLookbehind(proseSecretRe, prose, func(m []int) string {
+		value := group(prose, m, 2)
+		if len(value) > 65 {
+			value = value[:65]
+		}
+		if hasAny(value, "0123456789") {
+			return group(prose, m, 1) + Marker
+		}
+		return prose[m[0]:m[1]]
+	})
 	userinfo := result
 	result = replaceAll(urlTokenRe, userinfo, isSchemeChar, func(m []int) string { return group(userinfo, m, 1) + Marker + "@" })
 	creds := result
@@ -218,7 +331,19 @@ func Secrets(text string) string {
 	result = redactNested(result)
 	result = jsonKeyValueRe.ReplaceAllString(result, "${1}"+Marker)
 	kv := result
-	result = replaceAll(keyValueRe, kv, isIdent, func(m []int) string { return group(kv, m, 1) + Marker })
+	result = replaceAll(keyValueRe, kv, isIdent, func(m []int) string {
+		if m[10] >= 0 {
+			end := m[10] + maxExpression
+			if end > len(kv) {
+				end = len(kv)
+			}
+			rest, _, _ := strings.Cut(kv[m[10]:end], "\n")
+			if isSourceCode(group(kv, m, 2), group(kv, m, 3), group(kv, m, 5), rest) {
+				return kv[m[0]:m[1]]
+			}
+		}
+		return group(kv, m, 1) + Marker
+	})
 	flags := result
 	result = replaceAll(flagValueRe, flags, isIdent, func(m []int) string { return group(flags, m, 1) + group(flags, m, 2) + Marker })
 	return result

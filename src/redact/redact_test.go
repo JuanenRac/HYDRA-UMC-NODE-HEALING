@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,11 @@ type vectors struct {
 		Input    []string `json:"input"`
 		Expected []string `json:"expected"`
 	} `json:"lines"`
+	Split []struct {
+		Name     string   `json:"name"`
+		Parts    []string `json:"parts"`
+		Expected string   `json:"expected"`
+	} `json:"split"`
 }
 
 func load(t *testing.T) vectors {
@@ -69,6 +75,16 @@ func TestSharedLineVectors(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			if got := Lines(c.Input); !reflect.DeepEqual(got, c.Expected) {
 				t.Fatalf("Lines(%q) = %q, want %q", c.Input, got, c.Expected)
+			}
+		})
+	}
+}
+
+func TestSharedSplitVectors(t *testing.T) {
+	for _, c := range load(t).Split {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := Secrets(strings.Join(c.Parts, "")); got != c.Expected {
+				t.Fatalf("Secrets(%q) = %q, want %q", c.Parts, got, c.Expected)
 			}
 		})
 	}
