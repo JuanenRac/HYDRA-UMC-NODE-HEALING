@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "check-config.png",
+      "alt": {
+        "en": "Registry check",
+        "es": "Comprobación del registro",
+        "fr": "Vérification du registre",
+        "it": "Controllo del registro",
+        "de": "Prüfung der Registrierung",
+        "zh": "注册表检查",
+        "ja": "レジストリ確認",
+        "pt": "Verificação do registo"
+      },
+      "caption": {
+        "en": "`-check-config` validates the node registry of the example file.",
+        "es": "`-check-config` valida el registro de nodos del archivo de ejemplo.",
+        "fr": "`-check-config` valide le registre des nœuds du fichier d'exemple.",
+        "it": "`-check-config` convalida il registro dei nodi del file di esempio.",
+        "de": "`-check-config` prüft die Knotenliste der Beispieldatei.",
+        "zh": "`-check-config` 校验示例文件中的节点注册表。",
+        "ja": "`-check-config` はサンプルファイルのノードレジストリを検証します。",
+        "pt": "`-check-config` valida o registo de nós do ficheiro de exemplo."
+      }
+    }
+  ]
+}

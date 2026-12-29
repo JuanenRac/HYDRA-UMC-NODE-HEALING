@@ -125,6 +125,16 @@ flowchart TB
 
 更多细节参见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)(架构指南)、[`docs/BUILD_AND_RUN.md`](docs/BUILD_AND_RUN.md)(发布构建与测试构建流程)以及 [`docs/INTEGRATION_CONTRACT.md`](docs/INTEGRATION_CONTRACT.md)(未来适配器必须遵循的带版本号健康快照契约)。
 
+## 🖼️ 屏幕截图
+
+在测试台上使用虚构的示例数据截取，背后没有真实的安装。
+
+<p align="center">
+  <img src="images/screenshots/check-config.png" alt="注册表检查" width="100%">
+</p>
+
+<p align="center"><em>`-check-config` 校验示例文件中的节点注册表。</em></p>
+
 ## 🚀 快速开始
 
 需要 Go 1.26 或更高版本。
@@ -194,7 +204,7 @@ HYDRA-UMC-NODE-HEALING/
 │   ├── _readme_parity.py       检查八个 README 结构一致 (HYDRA-UMC-SDK 的副本,保持同步)
 │   └── hydra_project_tool.py   每个仓库相同的命令: validate、test、ci、version、status、bump
 ├── src/                        源代码
-├── images/                     媒体与图示
+├── images/                     README 横幅和截图
 ├── systemd/                    服务单元
 ├── docs/                       项目文档
 ├── .github/                    CI 工作流和 Issue 模板
