@@ -128,6 +128,16 @@ flowchart TB
 
 詳細は [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)(アーキテクチャガイド)、[`docs/BUILD_AND_RUN.md`](docs/BUILD_AND_RUN.md)(リリースビルドとテストビルドの流れ)、[`docs/INTEGRATION_CONTRACT.md`](docs/INTEGRATION_CONTRACT.md)(将来のアダプターが従うべきバージョン管理されたヘルススナップショット契約)を参照してください。
 
+## 🖼️ スクリーンショット
+
+テストベンチで架空のサンプルデータを使って撮影したもので、実際の設備は接続されていません。
+
+<p align="center">
+  <img src="images/screenshots/check-config.png" alt="レジストリ確認" width="100%">
+</p>
+
+<p align="center"><em>`-check-config` はサンプルファイルのノードレジストリを検証します。</em></p>
+
 ## 🚀 クイックスタート
 
 Go 1.26 以上が必要です。
@@ -198,7 +208,7 @@ HYDRA-UMC-NODE-HEALING/
 │   ├── _readme_parity.py       8つの README が同じ構造であることの検査 (HYDRA-UMC-SDK のコピーで、同期を維持)
 │   └── hydra_project_tool.py   すべてのリポジトリで共通のコマンド: validate、test、ci、version、status、bump
 ├── src/                        ソースコード
-├── images/                     メディアと図版
+├── images/                     README のバナーとスクリーンショット
 ├── systemd/                    サービスユニット
 ├── docs/                       プロジェクトの文書
 ├── .github/                    CI ワークフローと Issue テンプレート
