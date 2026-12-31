@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.3.0] - Wider secret redaction that leaves source code readable
+
 ### Changed
 
 - The README files in the eight languages state the current number of automated tests, 254.
