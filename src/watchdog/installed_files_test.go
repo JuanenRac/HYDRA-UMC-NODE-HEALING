@@ -170,3 +170,13 @@ func TestTheWatchdogSaysOnlineAndLeavesAWillThatSaysOffline(t *testing.T) {
 		t.Error("online was never published")
 	}
 }
+
+func TestTheFencingExampleNamesTheNodeRoutesOfTheServer(t *testing.T) {
+	config, err := LoadFencingConfig(filepath.Join("..", "..", "fencing.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.HoldURL != "http://127.0.0.1:3000/api/robots/{node}/hold" || config.StatusURL != "http://127.0.0.1:3000/api/robots/{node}/state" {
+		t.Errorf("hold %q, state %q: not the routes of HYDRA-UMC-SERVER", config.HoldURL, config.StatusURL)
+	}
+}
