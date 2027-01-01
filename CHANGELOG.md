@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The fencing example points at routes that exist:** HYDRA-UMC-SERVER (port 3000) offers `hold` and `state` for the nodes listed in its `nodeStop.robots`; only `held` counts. The token file needs a token that server accepts.
 - **A node that comes back is left alone:** when it recovers while the first attempt is still under way, the following attempts are cancelled too; before, up to four more went out to a healthy node, each asking its robot to hold.
 - **A recovery that is still due is no longer lost:** after the retries run out, and while it waits for the fencing by lease time, the cooldown, the budget or the lease of the healer, it is looked at again every `--recover-recheck` (1 minute; 0 gives up as before) for as long as the node stays down. The cooldown and the budget are spent only when a request really leaves, and a node removed from the registry is dropped.
 - **A standby watchdog asks nothing of the robots:** the lease of the healer is checked before the fencing, not after it.
