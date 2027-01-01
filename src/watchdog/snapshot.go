@@ -12,6 +12,7 @@
 // node identity, a sequence or a health state is refused, both when it is written and when the file is checked.
 //
 // The snapshot is opt-in (--snapshot-file PATH). A snapshot that cannot be written is reported and never stops the watchdog.
+// Every line is synced to disk; a file whose last line was cut (a power cut) is set aside and a new chain starts.
 package watchdog
 
 import (
@@ -88,6 +89,9 @@ func (s Snapshot) hashOf() string {
 type SnapshotChain struct {
 	Path string
 
+	// Warning says what was done with a damaged file when the chain was opened ("" when nothing was).
+	Warning string
+
 	mu       sync.Mutex
 	sequence int64
 	previous string
@@ -103,11 +107,39 @@ func NewSnapshotChain(path string) (*SnapshotChain, error) {
 	if len(last) > 0 {
 		var snap Snapshot
 		if err := json.Unmarshal(last, &snap); err != nil || snap.Hash == "" {
-			return nil, fmt.Errorf("snapshot: the last line of %s is not a snapshot: refusing to continue a damaged chain", path)
+			// the chain is never continued over a damaged line, and the watchdog must start all the same
+			aside, asideErr := setAside(path)
+			if asideErr != nil {
+				return nil, fmt.Errorf("snapshot: the last line of %s is not a snapshot and the file cannot be set aside: %w", path, asideErr)
+			}
+			chain.Warning = fmt.Sprintf("the last line of %s is not a snapshot: the file is kept as %s and a new chain starts", path, aside)
+			return chain, nil
 		}
 		chain.sequence, chain.previous = snap.Sequence, snap.Hash
 	}
 	return chain, nil
+}
+
+// setAside renames a damaged file to the first free PATH.damaged-N and returns the new name.
+func setAside(path string) (string, error) {
+	for n := 1; n <= 1000; n++ {
+		aside := fmt.Sprintf("%s.damaged-%d", path, n)
+		if _, err := os.Lstat(aside); errors.Is(err, os.ErrNotExist) {
+			return aside, os.Rename(path, aside)
+		}
+	}
+	return "", errors.New("too many damaged files are already kept")
+}
+
+// unterminated says whether a file has content that does not end with a line feed.
+func unterminated(file *os.File) bool {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	last := make([]byte, 1)
+	_, err = file.ReadAt(last, info.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 // Append completes the snapshot (schema, sequence, previous hash, hash), checks it and writes it as one line.
@@ -134,11 +166,20 @@ func (c *SnapshotChain) Append(s Snapshot) (Snapshot, error) {
 	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
 		return Snapshot{}, err
 	}
-	file, err := os.OpenFile(c.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(c.Path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if _, err := file.Write(append(raw, '\n')); err != nil {
+	line := append(raw, '\n')
+	if unterminated(file) {
+		// a whole last line that lost only its line feed: the new one does not share it
+		line = append([]byte{'\n'}, line...)
+	}
+	if _, err := file.Write(line); err != nil {
+		_ = file.Close()
+		return Snapshot{}, err
+	}
+	if err := file.Sync(); err != nil {
 		_ = file.Close()
 		return Snapshot{}, err
 	}

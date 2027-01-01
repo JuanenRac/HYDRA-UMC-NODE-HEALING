@@ -85,14 +85,6 @@ func TestSnapshot_ADocumentWithoutIdentityOrHealthIsRefused(t *testing.T) {
 	}
 }
 
-func TestSnapshotChain_RefusesToContinueADamagedFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	_ = os.WriteFile(path, []byte("not a snapshot\n"), 0o600)
-	if _, err := NewSnapshotChain(path); err == nil {
-		t.Error("a file whose last line is not a snapshot must not be continued")
-	}
-}
-
 func TestSnapshotChain_KeepsOnlyTheLastActions(t *testing.T) {
 	chain, _ := NewSnapshotChain(filepath.Join(t.TempDir(), "s.jsonl"))
 	s := validSnapshot("a")

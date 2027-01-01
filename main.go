@@ -50,6 +50,7 @@ func main() {
 	confirmAfter := flag.Duration("recover-confirm-after", policy.ConfirmAfter, "how long a node must stay down (or unhealthy) before recovery is requested; 0 requests it at once")
 	startupGrace := flag.Duration("startup-grace", policy.StartupGrace, "no recovery is requested sooner than this after the watchdog starts")
 	cooldown := flag.Duration("recover-cooldown", policy.Cooldown, "minimum time between two recovery requests for the same node")
+	recheck := flag.Duration("recover-recheck", policy.RecheckInterval, "while a node stays down, how often a recovery that is still due is looked at again after its retries ran out or while it waits for the fencing, the cooldown, the budget or the lease; 0 gives up instead")
 	budget := flag.Int("recover-budget", policy.BudgetMax, "most recovery requests per 10 minutes across all nodes; past it the watchdog only logs (0 = unlimited)")
 	snapshotPath := flag.String("snapshot-file", "", "append-only file of the versioned snapshots of the health of each node (healing-snapshot/1), one JSON object per line chained by SHA-256; written at every change of state; empty writes none")
 	snapshotVerify := flag.String("snapshot-verify", "", "check a snapshot file (valid documents, chain of hashes, growing sequence), print SNAPSHOT_CHAIN=PASS or FAIL and exit")
@@ -158,6 +159,8 @@ func main() {
 			if !fencingConfig.Enabled {
 				fmt.Println("FENCING_CONFIG=WARN fencing is turned off on purpose: recoveries would be requested without confirming the robots")
 			}
+		} else if *orchestratorURL != "" || dispatch > 0 {
+			fmt.Println("FENCING_CONFIG=WARN no --fencing-config: this watchdog cannot recover any node, every recovery is refused")
 		}
 		return
 	}
@@ -195,6 +198,11 @@ func main() {
 	policy.StartupGrace = *startupGrace
 	policy.Cooldown = *cooldown
 	policy.BudgetMax = *budget
+	if *recheck < 0 || (*recheck > 0 && *recheck < time.Second) {
+		fmt.Fprintln(os.Stderr, "[node-healing] fatal: --recover-recheck must be 0 or at least one second")
+		os.Exit(1)
+	}
+	policy.RecheckInterval = *recheck
 
 	fmt.Printf("HYDRA-UMC-NODE-HEALING v%s\n", Version)
 	fmt.Println("High-availability watchdog: monitors every HydraNode heartbeat and triggers automatic failover to keep the swarm at zero downtime.")
@@ -215,7 +223,7 @@ func main() {
 		if *fencingConfigPath == "" {
 			fencer = watchdog.MissingFencer{}
 			fencingState = &watchdog.FencingState{Mode: "missing-config", Reason: "no fencing file given"}
-			fmt.Println("[node-healing] fencing is MANDATORY and no --fencing-config was given: no recovery will be requested (every one is refused and counted). Give a fencing file, or turn it off on purpose with \"enabled\": false")
+			fmt.Println("[node-healing] WARNING NO NODE CAN BE RECOVERED: fencing is MANDATORY and no --fencing-config was given, so no recovery will be requested (every one is refused and counted). Give a fencing file, or turn it off on purpose with \"enabled\": false")
 		} else {
 			fencingConfig, fencingErr := watchdog.LoadFencingConfig(*fencingConfigPath)
 			if fencingErr != nil {
@@ -296,6 +304,7 @@ func main() {
 	var wdReactor watchdog.Reactor = reactor
 	var eventReactor *watchdog.EventReactor
 	var missionSource watchdog.MissionSource
+	var presenceDone chan struct{}
 	if *eventsConfigPath != "" {
 		events, eventsErr := watchdog.LoadEventsConfig(*eventsConfigPath)
 		if eventsErr != nil {
@@ -310,6 +319,13 @@ func main() {
 			}
 			eventReactor = watchdog.NewEventReactor(events, target, printf)
 			go eventReactor.Run(ctx)
+			// retained "online"/"offline" (also the last will), so a dead watchdog does not leave its states looking current
+			availability := events.MQTT.TopicPrefix + "/watchdog/availability"
+			presenceDone = make(chan struct{})
+			go func() {
+				defer close(presenceDone)
+				target.HoldPresence(ctx, availability, printf)
+			}()
 			wdReactor = watchdog.MultiReactor{reactor, eventReactor}
 			if events.MissionState.Enabled {
 				missionSource = watchdog.RetainedMissionSource{Target: target, Topic: events.MissionState.Topic}
@@ -324,6 +340,12 @@ func main() {
 		if chainErr != nil {
 			fmt.Fprintf(os.Stderr, "[node-healing] fatal: --snapshot-file: %v\n", chainErr)
 			os.Exit(1)
+		}
+		if chain.Warning != "" {
+			fmt.Fprintf(os.Stderr, "[node-healing] WARNING --snapshot-file: %s\n", chain.Warning)
+			if journal != nil {
+				_ = journal.Record("snapshot-damaged", map[string]any{"warning": chain.Warning})
+			}
 		}
 		snapshots := &watchdog.SnapshotReactor{Chain: chain, Version: Version, ConfigHash: watchdog.HashFile(*registryPath), Missions: missionSource, Context: ctx, Printf: printf}
 		wdReactor = watchdog.MultiReactor{wdReactor, snapshots}
@@ -420,6 +442,9 @@ func main() {
 	}()
 
 	wd.Run(ctx)
+	if presenceDone != nil {
+		<-presenceDone // "offline" is published before the process ends
+	}
 
 	if journal != nil {
 		_ = journal.Record("stop", nil)
