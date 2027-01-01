@@ -12,7 +12,9 @@
 //     reviews belongs to the maintenance agent, which decides whether to listen to the topic.
 //
 // Publishing never delays the polling: a transition goes into a bounded queue that one worker empties, and a full
-// queue drops the message and counts it.
+// queue drops the message and counts it. The state of a node is retained at the broker, so the latest one that could
+// not be published (a failure, or a full queue) is kept and sent again until it gets through: a retained HEALTHY must
+// not stay there for a node that is down.
 package watchdog
 
 import (
@@ -143,7 +145,7 @@ func LoadEventsConfig(path string) (EventsConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder := json.NewDecoder(bytes.NewReader(withoutBOM(data)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
 		return DefaultEventsConfig(), fmt.Errorf("%s: %w", path, err)
@@ -204,11 +206,24 @@ func label(name string) string {
 	return s
 }
 
+// defaultRepublishEvery is the pause between two tries to send a state that did not get through.
+const defaultRepublishEvery = 5 * time.Second
+
 // outgoing is one message waiting for the worker.
 type outgoing struct {
 	topic   string
 	payload []byte
 	retain  bool
+	gen     int64 // of a retained state: only the newest one of its topic is ever sent again
+}
+
+// Forget implements forgetter for each of its reactors that has something pending per node.
+func (m MultiReactor) Forget(nodeName string) {
+	for _, r := range m {
+		if f, ok := r.(forgetter); ok {
+			f.Forget(nodeName)
+		}
+	}
 }
 
 // MultiReactor passes every transition to each of its reactors, in order.
@@ -233,6 +248,12 @@ type EventReactor struct {
 
 	// sustainedOverride replaces the time of the file; tests only.
 	sustainedOverride time.Duration
+	// republishOverride replaces defaultRepublishEvery; tests only.
+	republishOverride time.Duration
+
+	stateMu sync.Mutex
+	newest  map[string]int64    // topic -> gen of its newest retained state
+	unsent  map[string]outgoing // topic -> the newest retained state that has not got through
 
 	queue    chan outgoing
 	sequence atomic.Int64
@@ -312,11 +333,89 @@ func (r *EventReactor) failing(s Status) bool {
 }
 
 func (r *EventReactor) enqueue(m outgoing) {
+	if m.retain {
+		r.stateMu.Lock()
+		if r.newest == nil {
+			r.newest = make(map[string]int64)
+		}
+		m.gen = r.newest[m.topic] + 1
+		r.newest[m.topic] = m.gen
+		r.stateMu.Unlock()
+	}
 	select {
 	case r.queue <- m:
 	default:
 		r.dropped.Add(1)
+		r.keep(m)
 	}
+}
+
+// keep remembers a retained state that did not get through, unless a newer one of its topic exists.
+func (r *EventReactor) keep(m outgoing) {
+	if !m.retain {
+		return
+	}
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if r.newest[m.topic] != m.gen {
+		return
+	}
+	if r.unsent == nil {
+		r.unsent = make(map[string]outgoing)
+	}
+	r.unsent[m.topic] = m
+}
+
+// delivered forgets what a published state has made obsolete.
+func (r *EventReactor) delivered(m outgoing) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if old, ok := r.unsent[m.topic]; ok && m.retain && old.gen <= m.gen {
+		delete(r.unsent, m.topic)
+	}
+}
+
+// send publishes one message and does the bookkeeping. It reports whether it got through.
+func (r *EventReactor) send(ctx context.Context, m outgoing) bool {
+	if err := r.Publisher.Publish(ctx, m.topic, m.payload, m.retain); err != nil {
+		r.failed.Add(1)
+		r.keep(m)
+		r.printf("[node-healing] events: could not publish to %s: %v\n", m.topic, err)
+		return false
+	}
+	r.published.Add(1)
+	r.delivered(m)
+	return true
+}
+
+// republish sends again the states that did not get through; it stops at the first failure (the broker is still away).
+func (r *EventReactor) republish(ctx context.Context) {
+	r.stateMu.Lock()
+	pending := make([]outgoing, 0, len(r.unsent))
+	for topic, m := range r.unsent {
+		if r.newest[topic] == m.gen {
+			pending = append(pending, m)
+		}
+	}
+	r.stateMu.Unlock()
+	for _, m := range pending {
+		if ctx.Err() != nil || !r.send(ctx, m) {
+			return
+		}
+	}
+}
+
+// Forget drops what is pending for a node that is no longer in the registry.
+func (r *EventReactor) Forget(nodeName string) {
+	r.mu.Lock()
+	if old := r.episodes[nodeName]; old != nil {
+		old.timer.Stop()
+		delete(r.episodes, nodeName)
+	}
+	r.mu.Unlock()
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	delete(r.unsent, r.Config.MQTT.TopicPrefix+"/"+TopicSegment(nodeName)+"/state")
 }
 
 // StateEvent builds the event envelope of one transition.
@@ -414,17 +513,20 @@ func (r *EventReactor) Run(ctx context.Context) {
 		}
 		r.mu.Unlock()
 	}()
+	every := defaultRepublishEvery
+	if r.republishOverride > 0 {
+		every = r.republishOverride
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case m := <-r.queue:
-			if err := r.Publisher.Publish(ctx, m.topic, m.payload, m.retain); err != nil {
-				r.failed.Add(1)
-				r.printf("[node-healing] events: could not publish to %s: %v\n", m.topic, err)
-				continue
-			}
-			r.published.Add(1)
+			r.send(ctx, m)
+		case <-ticker.C:
+			r.republish(ctx)
 		}
 	}
 }

@@ -28,6 +28,12 @@
 #   HYDRA_UMC_NODE_HEALING_JOURNAL_ARGS=--journal /var/lib/hydra-umc-node-healing/journal.jsonl
 # An empty or missing file leaves it off.
 #
+# Recovery also needs the fencing file: without --fencing-config every recovery is refused (the watchdog says so when it
+# starts). To give it, write the file (see fencing.example.json; the two routes it names must be ones your cell really
+# serves) and put this line in /etc/hydra-umc-node-healing/fencing.env, then restart the service:
+#   HYDRA_UMC_NODE_HEALING_FENCING_ARGS=--fencing-config /etc/hydra-umc-node-healing/fencing.json
+# An empty or missing file leaves the watchdog watching and logging only.
+#
 # This registry deliberately lives OUTSIDE the shared /etc/hydra-umc/
 # tree (0750 root:hydra-umc-agent) - this service's own unprivileged
 # account cannot traverse into that directory to open a config file
@@ -49,7 +55,9 @@ WorkingDirectory=/opt/hydra-umc/node-healing
 EnvironmentFile=-/etc/hydra-umc/orchestrator.env
 # the journal switch (see above); the file is optional
 EnvironmentFile=-/etc/hydra-umc-node-healing/journal.env
-ExecStart=/opt/hydra-umc/node-healing/hydra-umc-node-healing --nodes /etc/hydra-umc-node-healing/nodes.json --orchestrator-url http://127.0.0.1:8114 $HYDRA_UMC_NODE_HEALING_JOURNAL_ARGS
+# the fencing file of the cell (see above); the file is optional
+EnvironmentFile=-/etc/hydra-umc-node-healing/fencing.env
+ExecStart=/opt/hydra-umc/node-healing/hydra-umc-node-healing --nodes /etc/hydra-umc-node-healing/nodes.json --orchestrator-url http://127.0.0.1:8114 $HYDRA_UMC_NODE_HEALING_FENCING_ARGS $HYDRA_UMC_NODE_HEALING_JOURNAL_ARGS
 StateDirectory=hydra-umc-node-healing
 StateDirectoryMode=0750
 Restart=on-failure

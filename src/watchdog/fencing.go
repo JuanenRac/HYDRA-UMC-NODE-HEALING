@@ -178,12 +178,16 @@ func (c FencingConfig) mode() string {
 	return c.Mode
 }
 
+// withoutBOM drops the byte order mark some editors put in front of a UTF-8 file: it is not part of the JSON.
+func withoutBOM(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}) }
+
 // LoadFencingConfig reads and validates the file; an unknown key is an error.
 func LoadFencingConfig(path string) (FencingConfig, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return FencingConfig{}, fmt.Errorf("reading fencing config %q: %w", path, err)
 	}
+	raw = withoutBOM(raw)
 	var present map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &present); err != nil {
 		return FencingConfig{}, fmt.Errorf("parsing fencing config %q: %w", path, err)

@@ -28,9 +28,12 @@ flag - there is no third, hypothetical mode:
   name escaped as a single path segment, `Authorization: Bearer` added when
   `-orchestrator-token` / `ORCHESTRATOR_TOKEN` is set) to HYDRA-UMC-ORCHESTRATOR,
   bounded by a 5s timeout. If that request fails,
-  a bounded background retry (up to 5 attempts, 2s→30s backoff) keeps trying
-  until it succeeds, the node's classification changes again, or the
-  attempts run out - never blocking the watchdog's own next poll.
+  a bounded background retry (up to 5 attempts, 2s→30s backoff) keeps trying;
+  after that, and while the recovery is only waiting (fencing, cooldown,
+  budget, lease), it is looked at again every `--recover-recheck` (1 minute)
+  for as long as the node stays down. A change of the node's state, or its
+  removal from the registry, cancels it - never blocking the watchdog's own
+  next poll.
 
 This is a **logical mission-recovery request**, not a physical action on the
 node: it asks Orchestrator to stop trusting that node with in-flight work and

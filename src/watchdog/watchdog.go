@@ -119,6 +119,9 @@ type Reactor interface {
 	OnTransition(node Node, from, to Status, detail string)
 }
 
+// forgetter is a Reactor that holds something pending per node and must drop it when the node leaves the registry.
+type forgetter interface{ Forget(nodeName string) }
+
 // LogReactor is the default Reactor: prints every transition to a writer.
 // Real enough to depend on in production (this is genuinely how an
 // operator would see failures today, via journalctl/docker logs), simple
@@ -215,14 +218,23 @@ func (w *Watchdog) SetNodes(nodes []Node) {
 			addresses[n.Address] = true
 		}
 	}
+	var gone []string
 	for name := range w.state {
 		if !keep[name] {
 			delete(w.state, name)
 			delete(w.stats, name)
+			gone = append(gone, name)
 		}
 	}
 	w.Nodes = append([]Node(nil), nodes...)
 	w.mu.Unlock()
+
+	// what is still pending for a node that left the registry (a recovery, a proposal) ends with it
+	if reactor, ok := w.Reactor.(forgetter); ok {
+		for _, name := range gone {
+			reactor.Forget(name)
+		}
+	}
 
 	w.connMu.Lock()
 	for address, conn := range w.conns {

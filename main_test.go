@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JuanenRac/HYDRA-UMC-NODE-HEALING/src/config"
 	"github.com/JuanenRac/HYDRA-UMC-NODE-HEALING/src/watchdog"
 )
 
@@ -72,6 +73,18 @@ func TestCheckConfigValidatesTheRegistryAndExits(t *testing.T) {
 	}
 }
 
+func TestCheckConfigSaysWhenNoNodeCanBeRecovered(t *testing.T) {
+	binary := buildBinary(t)
+	registry := filepath.Join(t.TempDir(), "nodes.json")
+	if err := os.WriteFile(registry, []byte(`[{"name":"a","healthUrl":"http://127.0.0.1:9/health","dispatchNode":"cell-1"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, code := run(t, binary, "-nodes", registry, "-check-config")
+	if code != 0 || !strings.Contains(output, "cannot recover any node") {
+		t.Fatalf("exit %d\n%s", code, output)
+	}
+}
+
 func TestAnOpenStatusEndpointIsRefusedWithoutAToken(t *testing.T) {
 	binary := buildBinary(t)
 	registry := filepath.Join(t.TempDir(), "nodes.json")
@@ -99,5 +112,38 @@ func TestMissionTopicFallsBackToTheStateTopic(t *testing.T) {
 func TestOnOffSpellsTheSwitch(t *testing.T) {
 	if onOff(true) != "on" || onOff(false) != "off" {
 		t.Fatalf("onOff = %q / %q", onOff(true), onOff(false))
+	}
+}
+
+func TestEveryExampleFileLoadsAsItIs(t *testing.T) {
+	root := "."
+	if _, err := watchdog.LoadFencingConfig(filepath.Join(root, "fencing.example.json")); err != nil {
+		t.Errorf("fencing.example.json: %v", err)
+	}
+	if _, err := watchdog.LoadEventsConfig(filepath.Join(root, "events.example.json")); err != nil {
+		t.Errorf("events.example.json: %v", err)
+	}
+	if _, err := config.LoadNodes(filepath.Join(root, "nodes.example.json")); err != nil {
+		t.Errorf("nodes.example.json: %v", err)
+	}
+}
+
+func TestAByteOrderMarkDoesNotStopTheStart(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, append([]byte{0xef, 0xbb, 0xbf}, text...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if _, err := watchdog.LoadFencingConfig(write("f.json", `{"enabled": false}`)); err != nil {
+		t.Errorf("fencing: %v", err)
+	}
+	if _, err := watchdog.LoadEventsConfig(write("e.json", `{}`)); err != nil {
+		t.Errorf("events: %v", err)
+	}
+	if _, err := config.LoadNodes(write("n.json", `[{"name":"a","healthUrl":"http://127.0.0.1:9/health"}]`)); err != nil {
+		t.Errorf("nodes: %v", err)
 	}
 }

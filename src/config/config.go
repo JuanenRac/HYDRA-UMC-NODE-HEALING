@@ -77,7 +77,8 @@ func LoadNodes(path string) ([]watchdog.Node, error) {
 		return nil, fmt.Errorf("reading node registry %q: %w", path, err)
 	}
 	var entries []nodeEntry
-	if err := json.Unmarshal(raw, &entries); err != nil {
+	// a byte order mark (an editor of Windows) is not part of the JSON
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\ufeff")), &entries); err != nil {
 		return nil, fmt.Errorf("parsing node registry %q: %w", path, err)
 	}
 	if len(entries) == 0 {

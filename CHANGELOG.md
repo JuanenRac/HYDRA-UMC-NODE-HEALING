@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A node that comes back is left alone:** when it recovers while the first attempt is still under way, the following attempts are cancelled too; before, up to four more went out to a healthy node, each asking its robot to hold.
+- **A recovery that is still due is no longer lost:** after the retries run out, and while it waits for the fencing by lease time, the cooldown, the budget or the lease of the healer, it is looked at again every `--recover-recheck` (1 minute; 0 gives up as before) for as long as the node stays down. The cooldown and the budget are spent only when a request really leaves, and a node removed from the registry is dropped.
+- **A standby watchdog asks nothing of the robots:** the lease of the healer is checked before the fencing, not after it.
+- **The fencing example can be used:** `fencing.example.json` no longer starts with a byte order mark, and the fencing, events and registry files are read when they have one.
+- **A power cut no longer stops the start with `--snapshot-file`:** every line is synced to disk, and a file whose last line is damaged is kept aside as `PATH.damaged-N` while a new chain starts, with a warning.
+- **A state that could not be published is sent again:** the latest retained state of each node is retried until the broker takes it.
+
+### Added
+
+- The watchdog publishes its own availability (retained `online`/`offline`, also as its MQTT last will) on `<topicPrefix>/watchdog/availability` when the events are on.
+- The systemd unit reads `/etc/hydra-umc-node-healing/fencing.env`, so `--fencing-config` can be given to the installed service; the start and `--check-config` say plainly when no node can be recovered. Recovery still needs a cell that serves the two routes of the fencing file.
+
 ## [0.3.0] - Wider secret redaction that leaves source code readable
 
 ### Changed
